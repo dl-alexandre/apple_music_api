@@ -54,6 +54,20 @@ defmodule AppleMusicAPI.ClientTest do
              Client.get("/v1/me/library/songs", opts_with_user)
   end
 
+  test "authenticated reads and writes stop at redirects", %{bypass: bypass, opts: opts} do
+    opts = Keyword.merge(opts, user_token: "music-user", req_options: [redirect: true])
+
+    for method <- ["GET", "POST"] do
+      Bypass.expect_once(bypass, method, "/v1/me/library/songs", fn conn ->
+        assert ["music-user"] == Plug.Conn.get_req_header(conn, "music-user-token")
+        conn |> Plug.Conn.put_resp_header("location", "/other") |> Plug.Conn.resp(307, "")
+      end)
+    end
+
+    assert {:error, %Error{status: 307}} = Client.get("/v1/me/library/songs", opts)
+    assert {:error, %Error{status: 307}} = Client.post("/v1/me/library/songs", %{}, opts)
+  end
+
   test "get/2 maps non-2xx to Error struct", %{bypass: bypass, opts: opts} do
     Bypass.expect_once(bypass, "GET", "/v1/catalog/us/songs/invalid", fn conn ->
       Plug.Conn.resp(conn, 404, Jason.encode!(%{"errors" => [%{"detail" => "Not found"}]}))

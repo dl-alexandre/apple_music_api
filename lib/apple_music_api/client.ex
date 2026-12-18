@@ -47,7 +47,7 @@ defmodule AppleMusicAPI.Client do
         |> Req.merge(config.req_options)
 
       req
-      |> Req.get(url: path_with_storefront, params: Map.new(params))
+      |> Req.get(url: path_with_storefront, redirect: false, params: Map.new(params))
       |> normalize(meta)
     end
   end
@@ -81,7 +81,7 @@ defmodule AppleMusicAPI.Client do
         |> Req.merge(config.req_options)
 
       req
-      |> Req.post(url: path_with_storefront, json: body)
+      |> Req.post(url: path_with_storefront, redirect: false, json: body)
       |> normalize(meta)
     end
   end
