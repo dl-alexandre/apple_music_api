@@ -1,7 +1,7 @@
 defmodule AppleMusicAPI.MixProject do
   use Mix.Project
 
-  @version "0.3.1"
+  @version "0.4.0"
   @source_url "https://github.com/dl-alexandre/apple_music_api"
 
   def project do
@@ -44,7 +44,7 @@ defmodule AppleMusicAPI.MixProject do
   end
 
   defp description do
-    "Elixir client for Apple Music API - Search catalog, get track metadata, user library access."
+    "Elixir client for Apple Music API catalog search, resources, charts, pagination, and user library access."
   end
 
   defp package do

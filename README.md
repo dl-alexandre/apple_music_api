@@ -9,7 +9,7 @@ Add to your `mix.exs`:
 ```elixir
 defp deps do
   [
-    {:apple_music_api, "~> 0.3.1"}
+    {:apple_music_api, "~> 0.4.0"}
   ]
 end
 ```
@@ -53,8 +53,16 @@ config :apple_music_api,
 # Search for songs, albums, and artists
 {:ok, results} = AppleMusicAPI.search_catalog("The Beatles", types: ["songs", "albums"])
 
-# Search with pagination
-{:ok, results} = AppleMusicAPI.search_catalog("rock", types: ["playlists"], limit: 25, offset: 0)
+# Search with a first page limit
+{:ok, results} = AppleMusicAPI.search_catalog("rock", types: ["playlists"], limit: 25)
+
+# Each result group can include its own next path
+{:ok, next_page} = AppleMusicAPI.get_next_page(next_path, limit: 25)
+
+# Get search hints or suggestions
+{:ok, hints} = AppleMusicAPI.get_catalog_search_hints("beach bun")
+{:ok, suggestions} =
+  AppleMusicAPI.get_catalog_search_suggestions("beach bunny", kinds: ["terms", "topResults"])
 ```
 
 ### Get Resources by ID
@@ -86,8 +94,17 @@ config :apple_music_api,
 ### Charts and Genres
 
 ```elixir
-# Get top charts
-{:ok, charts} = AppleMusicAPI.get_charts(types: ["songs", "albums"])
+# Get top charts (limit supports up to 200)
+{:ok, charts} =
+  AppleMusicAPI.get_charts(
+    types: ["songs", "albums"],
+    chart: "most-played",
+    genre: "20",
+    limit: 50,
+    offset: "50",
+    with: ["cityCharts"],
+    l: "en-US"
+  )
 
 # List all genres
 {:ok, genres} = AppleMusicAPI.list_genres()
@@ -130,8 +147,12 @@ For user library access, you need a MusicKit user token obtained from an authent
 ### Recommendations
 
 ```elixir
-# Get personalized recommendations (requires user token)
-{:ok, recommendations} = AppleMusicAPI.get_recommendations(user_token: user_token)
+# Get personalized recommendations (requires a MusicKit Music User Token)
+{:ok, recommendations} =
+  AppleMusicAPI.get_recommendations(user_token: user_token, include: ["albums"])
+
+# Fetch one recommendation by ID
+{:ok, recommendation} = AppleMusicAPI.get_recommendation("recommendation-id", user_token: user_token)
 ```
 
 ### Per-Call Options
@@ -145,6 +166,30 @@ All functions accept per-call options that override the application configuratio
   limit: 10
 )
 ```
+
+### Migration from `apple_music_feed` catalog calls
+
+The `apple_music_feed` package now handles Apple Music Feed bulk exports. Its 0.3.x
+catalog calls remain available as deprecated compatibility functions, and the same
+names are available here as migration aliases:
+
+| Old call | `apple_music_api` call |
+| --- | --- |
+| `AppleMusicFeed.get_charts/1` | `AppleMusicAPI.get_charts/1` |
+| `AppleMusicFeed.get_featured_playlists/2` | `AppleMusicAPI.get_featured_playlists/2` |
+| `AppleMusicFeed.get_new_releases/2` | `AppleMusicAPI.get_new_releases/2` |
+| `AppleMusicFeed.get_top_songs/2` | `AppleMusicAPI.get_top_songs/2` |
+| `AppleMusicFeed.get_genres/1` | `AppleMusicAPI.get_genres/1` |
+| `AppleMusicFeed.get_editorial_mixes/1` | `AppleMusicAPI.get_editorial_mixes/1` |
+| `AppleMusicFeed.get_recommendations/1` | `AppleMusicAPI.get_recommendations/1` |
+| `AppleMusicFeed.get_playlist/2` | `AppleMusicAPI.get_playlist/2` |
+| `AppleMusicFeed.get_playlist_tracks/2` | `AppleMusicAPI.get_playlist_tracks/2` |
+
+The old `:apple_music_feed` credentials and `:base_url` continue to work for the
+deprecated calls in that package. In `apple_music_api`, configure `:apple_music_api`
+and use `:base_url` for `https://api.music.apple.com`. Recommendations require a
+Music User Token passed as `user_token:`; the library sends it in Apple's
+`music-user-token` header.
 
 ### Token Access
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 (Unreleased)
+
+### Added
+- Add catalog search hints and suggestions, playlist track and station lookups, single recommendation lookup, and compatibility names for the former `apple_music_feed` catalog calls.
+- Add `get_next_page/2` for following Apple-provided relative pagination paths safely.
+
+### Changed
+- Expand chart query support to localization, chart, genre, limit, offset, and Apple chart modifiers.
+- Normalize recommendation list options and retain the Music User Token header for personalized requests.
+
 ## 0.3.1 (2026-12-18)
 
 ### Security

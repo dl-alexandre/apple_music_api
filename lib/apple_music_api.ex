@@ -9,6 +9,7 @@ defmodule AppleMusicAPI do
       AppleMusicAPI.get_album("987654321")
       AppleMusicAPI.get_artist("111111111")
       AppleMusicAPI.get_playlist("222222222")
+      AppleMusicAPI.get_charts(types: ["songs", "albums"], limit: 50)
       AppleMusicAPI.get_songs_by_isrc("USUG12002836")
       AppleMusicAPI.get_user_playlists()
       AppleMusicAPI.token()
@@ -31,7 +32,7 @@ defmodule AppleMusicAPI do
   @type opts :: keyword()
   @type response :: {:ok, map()} | {:error, term()}
 
-  @doc "Return a cached-per-call Apple Music **access token** (after the JWT → token exchange)."
+  @doc "Return a generated Apple developer token (a signed JWT)."
   @spec token(opts) :: {:ok, String.t()} | {:error, term()}
   def token(opts \\ []), do: Token.access_token(opts)
 
@@ -41,35 +42,64 @@ defmodule AppleMusicAPI do
   ## Parameters
 
     - `term`: Search query term
-    - `opts`: 
+    - `opts`:
       - `:types` - List of resource types to search ("songs", "albums", "artists", "playlists")
       - `:limit` - Maximum results per type (1-25, default 5)
       - `:offset` - Pagination offset
+      - `:l` - Localization language tag
       - `:storefront` - Storefront code (default from config or "us")
 
   ## Examples
 
       AppleMusicAPI.search_catalog("The Beatles", types: ["songs", "albums"])
       AppleMusicAPI.search_catalog("rock", types: ["playlists"], limit: 10)
+
+      # Use the result group's `next` path to get a later page.
+      AppleMusicAPI.get_next_page(next_path, limit: 10)
   """
   @spec search_catalog(String.t(), opts) :: response
   def search_catalog(term, opts \\ []) when is_binary(term) do
-    types = Keyword.get(opts, :types, ["songs", "albums", "artists"])
-    limit = Keyword.get(opts, :limit, 5)
-    offset = Keyword.get(opts, :offset, 0)
-    storefront = Keyword.get(opts, :storefront, nil)
-
-    query_opts = [
-      term: term,
-      types: Enum.join(types, ","),
-      limit: limit,
-      offset: offset
-    ]
-
     query_opts =
-      if storefront, do: Keyword.put(query_opts, :storefront, storefront), else: query_opts
+      opts
+      |> Keyword.take([:types, :limit, :offset, :l])
+      |> Keyword.put(:term, term)
+      |> Keyword.put_new(:types, ["songs", "albums", "artists"])
+      |> Keyword.put_new(:limit, 5)
+      |> normalize_list_options([:types])
 
-    Client.get("/v1/catalog/{storefront}/search", query_opts)
+    Client.get("/v1/catalog/{storefront}/search", Keyword.merge(opts, query_opts))
+  end
+
+  @doc """
+  Fetch search hint terms for the catalog.
+
+  Apple returns candidate query strings in `results.terms`.
+  """
+  @spec get_catalog_search_hints(String.t(), opts) :: response
+  def get_catalog_search_hints(term, opts \\ []) when is_binary(term) do
+    query_opts = opts |> Keyword.take([:limit, :l]) |> Keyword.put(:term, term)
+    Client.get("/v1/catalog/{storefront}/search/hints", Keyword.merge(opts, query_opts))
+  end
+
+  @doc """
+  Fetch catalog search suggestions.
+
+  `:kinds` accepts `"terms"` and/or `"topResults"`; `:types` filters the
+  resource types used for top results.
+  """
+  @spec get_catalog_search_suggestions(String.t(), opts) :: response
+  def get_catalog_search_suggestions(term, opts \\ []) when is_binary(term) do
+    query_opts =
+      opts
+      |> Keyword.take([:kinds, :types, :limit, :l])
+      |> Keyword.put(:term, term)
+      |> Keyword.put_new(:kinds, ["terms"])
+      |> normalize_list_options([:kinds, :types])
+
+    Client.get(
+      "/v1/catalog/{storefront}/search/suggestions",
+      Keyword.merge(opts, query_opts)
+    )
   end
 
   @doc """
@@ -213,7 +243,12 @@ defmodule AppleMusicAPI do
     - `opts`:
       - `:types` - List of types to get charts for ["songs", "albums", "playlists"]
       - `:storefront` - Storefront code
-      - `:chart` - Chart ID (optional)
+      - `:chart` - Chart name such as `"most-played"`
+      - `:genre` - Genre identifier
+      - `:limit` - Number of chart resources (Apple documents a maximum of 200)
+      - `:offset` - Apple-provided page offset
+      - `:with` - Modifiers such as `"cityCharts"`
+      - `:l` - Localization language tag
 
   ## Examples
 
@@ -222,9 +257,82 @@ defmodule AppleMusicAPI do
   @spec get_charts(opts) :: response
   def get_charts(opts \\ []) do
     types = Keyword.get(opts, :types, ["songs"])
-    types_str = Enum.join(types, ",")
-    Client.get("/v1/catalog/{storefront}/charts", Keyword.put(opts, :types, types_str))
+
+    opts
+    |> Keyword.put(:types, types)
+    |> normalize_list_options([:types, :with])
+    |> then(&Client.get("/v1/catalog/{storefront}/charts", &1))
   end
+
+  @doc """
+  Fetch the next Apple-provided page path.
+
+  Apple returns `next` as a relative `/v1/...` path. Pass that value directly;
+  the path guard prevents accidentally sending a developer token to another host.
+  Use `:limit` to keep the same page size across requests.
+  """
+  @spec get_next_page(String.t(), opts) :: response | {:error, :invalid_next_page}
+  def get_next_page(next_path, opts \\ []) when is_binary(next_path) do
+    case URI.parse(next_path) do
+      %URI{scheme: nil, host: nil, userinfo: nil, path: path} when is_binary(path) ->
+        if String.starts_with?(path, "/v1/") and not String.contains?(next_path, "#") do
+          Client.get(next_path, opts)
+        else
+          {:error, :invalid_next_page}
+        end
+
+      _ ->
+        {:error, :invalid_next_page}
+    end
+  end
+
+  @doc """
+  Fetch one catalog station by ID.
+  """
+  @spec get_station(String.t(), opts) :: response
+  def get_station(id, opts \\ []) when is_binary(id) do
+    Client.get("/v1/catalog/{storefront}/stations/#{id}", opts)
+  end
+
+  @doc """
+  Fetch catalog stations. This is the API replacement for the old
+  `AppleMusicFeed.get_editorial_mixes/1` call; it does not return editorial rows.
+  """
+  @spec get_stations(opts) :: response
+  def get_stations(opts \\ []) do
+    Client.get("/v1/catalog/{storefront}/stations", opts)
+  end
+
+  @doc "Fetch a playlist's catalog tracks relationship."
+  @spec get_playlist_tracks(String.t(), opts) :: response
+  def get_playlist_tracks(id, opts \\ []) when is_binary(id) do
+    Client.get("/v1/catalog/{storefront}/playlists/#{id}/tracks", opts)
+  end
+
+  @doc """
+  Compatibility mapping for `AppleMusicFeed.get_featured_playlists/2`.
+
+  Apple Music does not expose an endpoint to list every featured playlist; this
+  fetches only the playlist IDs provided.
+  """
+  @spec get_featured_playlists([String.t()], opts) :: response
+  def get_featured_playlists(ids, opts \\ []) when is_list(ids), do: get_playlists(ids, opts)
+
+  @doc "Compatibility mapping for `AppleMusicFeed.get_new_releases/2`; fetches the supplied album IDs."
+  @spec get_new_releases([String.t()], opts) :: response
+  def get_new_releases(ids, opts \\ []) when is_list(ids), do: get_albums(ids, opts)
+
+  @doc "Compatibility mapping for `AppleMusicFeed.get_top_songs/2`; fetches the supplied song IDs."
+  @spec get_top_songs([String.t()], opts) :: response
+  def get_top_songs(ids, opts \\ []) when is_list(ids), do: get_songs(ids, opts)
+
+  @doc "Compatibility mapping for `AppleMusicFeed.get_genres/1`."
+  @spec get_genres(opts) :: response
+  def get_genres(opts \\ []), do: list_genres(opts)
+
+  @doc "Compatibility mapping for `AppleMusicFeed.get_editorial_mixes/1`."
+  @spec get_editorial_mixes(opts) :: response
+  def get_editorial_mixes(opts \\ []), do: get_stations(opts)
 
   @doc """
   Get the user's library playlists (requires user token).
@@ -308,11 +416,28 @@ defmodule AppleMusicAPI do
 
     - `opts`:
       - `:user_token` - User MusicKit token (required)
-      - `:limit` - Maximum results (default 10)
+      - `:ids` - Optional recommendation identifiers
+      - `:include` / `:extend` - Related resources and attribute extensions
+      - `:limit` - Maximum results
+      - `:l` - Localization language tag
   """
   @spec get_recommendations(opts) :: response
   def get_recommendations(opts \\ []) do
-    Client.get("/v1/me/recommendations", opts)
+    opts
+    |> normalize_list_options([:ids, :include, :extend])
+    |> then(&Client.get("/v1/me/recommendations", &1))
+  end
+
+  @doc """
+  Fetch one personalized recommendation by ID (requires a Music User Token).
+
+  Accepts `:include`, `:extend`, and `:l` query options.
+  """
+  @spec get_recommendation(String.t(), opts) :: response
+  def get_recommendation(id, opts \\ []) when is_binary(id) do
+    opts
+    |> normalize_list_options([:include, :extend])
+    |> then(&Client.get("/v1/me/recommendations/#{id}", &1))
   end
 
   @doc """
@@ -341,5 +466,14 @@ defmodule AppleMusicAPI do
       {:ok, _} -> :ok
       error -> error
     end
+  end
+
+  defp normalize_list_options(opts, keys) do
+    Enum.reduce(keys, opts, fn key, acc ->
+      case Keyword.get(acc, key) do
+        value when is_list(value) -> Keyword.put(acc, key, Enum.join(value, ","))
+        _ -> acc
+      end
+    end)
   end
 end
