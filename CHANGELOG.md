@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (Unreleased)
+## 0.4.0 (2026-12-18)
 
 ### Added
 - Add catalog search hints and suggestions, playlist track and station lookups, single recommendation lookup, and compatibility names for the former `apple_music_feed` catalog calls.
